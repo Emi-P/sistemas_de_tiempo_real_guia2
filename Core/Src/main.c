@@ -23,11 +23,29 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <queue.h>
+#include <stdbool.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-QueueHandle_t xButtonQueue;
+typedef enum {
+    eLED_1 = 0,
+    eLED_2,
+    eLED_3,
+    eLED_4
+} LedId_t;
+
+typedef enum {
+    eAPAGAR = 0,
+    eENCENDER
+} ComandoLed_t;
+
+typedef struct {
+    LedId_t eId;
+    ComandoLed_t eComando;
+} LedMessage_t;
+
+QueueHandle_t xLedQueue;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -58,8 +76,8 @@ static void MX_GPIO_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
-static void vTaskProductora(void *pvParameters);
-static void vTaskConsumidora(void *pvParameters);
+static void vTaskGeneradorPatrones(void *pvParameters);
+static void vTaskGestorLeds(void *pvParameters);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -140,20 +158,20 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  xButtonQueue = xQueueCreate(10, sizeof(uint16_t));
+  xLedQueue = xQueueCreate(10, sizeof(LedMessage_t));
 
   xTaskCreate(
-      vTaskProductora,
-      "Productora",
-      configMINIMAL_STACK_SIZE,
+      vTaskGeneradorPatrones,
+      "GenPatrones",
+      configMINIMAL_STACK_SIZE * 2,
       NULL,
       tskIDLE_PRIORITY,
       NULL
   );
 
   xTaskCreate(
-      vTaskConsumidora,
-      "Consumidora",
+      vTaskGestorLeds,
+      "GestorLeds",
       configMINIMAL_STACK_SIZE,
       NULL,
       tskIDLE_PRIORITY,
@@ -356,40 +374,83 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-static void vTaskProductora(void *pvParameters) {
-    uint16_t usPressCount = 0;
-    GPIO_PinState xLastButton = HAL_GPIO_ReadPin(GPIO_BUTTON_GPIO_Port, GPIO_BUTTON_Pin);
+static void vEnviarComando(LedId_t eId, ComandoLed_t eComando) {
+    LedMessage_t xMsg = { .eId = eId, .eComando = eComando };
+    xQueueSend(xLedQueue, &xMsg, portMAX_DELAY);
+}
 
-    for (;;) {
-        GPIO_PinState xCurrentButton = HAL_GPIO_ReadPin(GPIO_BUTTON_GPIO_Port, GPIO_BUTTON_Pin);
-
-        if (xLastButton == GPIO_PIN_RESET && xCurrentButton == GPIO_PIN_SET) {
-            usPressCount++;
-            xQueueSend(xButtonQueue, &usPressCount, portMAX_DELAY);
-        }
-
-        xLastButton = xCurrentButton;
-        vTaskDelay(pdMS_TO_TICKS(50));
+static void vEnviarPatronSecuencial(void) {
+    for (LedId_t id = eLED_1; id <= eLED_4; id++) {
+        vEnviarComando(id, eENCENDER);
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    for (LedId_t id = eLED_1; id <= eLED_4; id++) {
+        vEnviarComando(id, eAPAGAR);
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 
-static void vTaskConsumidora(void *pvParameters) {
-    uint16_t usValue;
-    const uint16_t ausLedPins[4] = {LD4_Pin, LD3_Pin, LD5_Pin, LD6_Pin};
-    const uint16_t usAllLeds = LD4_Pin | LD3_Pin | LD5_Pin | LD6_Pin;
+static void vEnviarPatronAlternado(void) {
+    vEnviarComando(eLED_1, eENCENDER);
+    vEnviarComando(eLED_3, eENCENDER);
+    vEnviarComando(eLED_2, eAPAGAR);
+    vEnviarComando(eLED_4, eAPAGAR);
+    vTaskDelay(pdMS_TO_TICKS(500));
+
+    vEnviarComando(eLED_1, eAPAGAR);
+    vEnviarComando(eLED_3, eAPAGAR);
+    vEnviarComando(eLED_2, eENCENDER);
+    vEnviarComando(eLED_4, eENCENDER);
+    vTaskDelay(pdMS_TO_TICKS(500));
+}
+
+static void vEnviarPatronToggling(void) {
+    for (int i = 0; i < 4; i++) {
+        LedId_t eId = (LedId_t)i;
+        vEnviarComando(eId, eENCENDER);
+        vTaskDelay(pdMS_TO_TICKS(150));
+        vEnviarComando(eId, eAPAGAR);
+    }
+}
+
+static void vTaskGeneradorPatrones(void *pvParameters) {
+    for (;;) {
+        vEnviarPatronSecuencial();
+        vTaskDelay(pdMS_TO_TICKS(500));
+
+        vEnviarPatronAlternado();
+        vTaskDelay(pdMS_TO_TICKS(500));
+
+        vEnviarPatronToggling();
+        vTaskDelay(pdMS_TO_TICKS(500));
+
+        for (int i = 0; i < 3; i++) {
+            vEnviarComando(eLED_1, eENCENDER);
+            vEnviarComando(eLED_2, eENCENDER);
+            vEnviarComando(eLED_3, eENCENDER);
+            vEnviarComando(eLED_4, eENCENDER);
+            vTaskDelay(pdMS_TO_TICKS(250));
+            vEnviarComando(eLED_1, eAPAGAR);
+            vEnviarComando(eLED_2, eAPAGAR);
+            vEnviarComando(eLED_3, eAPAGAR);
+            vEnviarComando(eLED_4, eAPAGAR);
+            vTaskDelay(pdMS_TO_TICKS(250));
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
+static void vTaskGestorLeds(void *pvParameters) {
+    static const GPIO_TypeDef *apPorts[4] = {LD4_GPIO_Port, LD3_GPIO_Port, LD5_GPIO_Port, LD6_GPIO_Port};
+    static const uint16_t ausPins[4] = {LD4_Pin, LD3_Pin, LD5_Pin, LD6_Pin};
+
+    LedMessage_t xMsg;
 
     for (;;) {
-        if (xQueueReceive(xButtonQueue, &usValue, portMAX_DELAY) == pdPASS) {
-            uint16_t usLedMask = 0;
-
-            for (int i = 0; i < 4; i++) {
-                if (usValue & (1 << i)) {
-                    usLedMask |= ausLedPins[i];
-                }
-            }
-
-            HAL_GPIO_WritePin(GPIOD, usAllLeds, GPIO_PIN_RESET);
-            HAL_GPIO_WritePin(GPIOD, usLedMask, GPIO_PIN_SET);
+        if (xQueueReceive(xLedQueue, &xMsg, portMAX_DELAY) == pdPASS) {
+            GPIO_PinState xState = (xMsg.eComando == eENCENDER) ? GPIO_PIN_SET : GPIO_PIN_RESET;
+            HAL_GPIO_WritePin((GPIO_TypeDef *)apPorts[xMsg.eId], ausPins[xMsg.eId], xState);
         }
     }
 }
