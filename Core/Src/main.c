@@ -19,24 +19,23 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "cmsis_os.h"
+#include "timers.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <queue.h>
-#include <stdbool.h>
-#include <stdlib.h>
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-typedef enum {
-    I,
-    D
-} mov;
+typedef struct {
+    uint32_t delay;
+    GPIO_TypeDef* port;
+    uint16_t pin;
+    GPIO_TypeDef* btn_port;
+    uint16_t btn_pin;
+} TaskParams_t;
 
-QueueHandle_t Cola_Modo;
-QueueHandle_t Cola_Velocidad;
-QueueSetHandle_t Set_Cola;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -58,7 +57,8 @@ const osThreadAttr_t defaultTask_attributes = {
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* USER CODE BEGIN PV */
-
+TimerHandle_t xTimerWatchdog = NULL;
+TimerHandle_t xTimerLED3 = NULL;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -67,78 +67,13 @@ static void MX_GPIO_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
-static void vTaskEnv_Modo(void *pvParameters);
-static void vTask_Velocidad(void *pvParameters);
-static void vTask_Procesadora(void *pvParameters);
+void vCallbackWatchdog(TimerHandle_t xTimer);
+void vCallbackLed3(TimerHandle_t xTimer);
+void vTaskLed1Parpadeo(void *pvParameters);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
-static void vTaskEnv_Modo(void *pvParameters) {
-    mov sentido = D;
-
-    while (1) {
-        if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET) {
-            if (sentido == I) {
-                sentido = D;
-            } else {
-                sentido = I;
-            }
-            xQueueSend(Cola_Modo, &sentido, portMAX_DELAY);
-            vTaskDelay(pdMS_TO_TICKS(200));
-        }
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-}
-
-static void vTask_Velocidad(void *pvParameters) {
-    TickType_t xLastWakeTime;
-    xLastWakeTime = xTaskGetTickCount();
-    uint32_t timer = 0;
-
-    while (1) {
-        vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(5000));
-        timer = (rand() % 201) + 100;
-        xQueueSend(Cola_Velocidad, &timer, portMAX_DELAY);
-    }
-}
-
-static void KnightRider(uint16_t *leds, int pos, uint32_t delay_ms) {
-    HAL_GPIO_WritePin(GPIOD, LD3_Pin | LD4_Pin | LD5_Pin | LD6_Pin, GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(GPIOD, leds[pos], GPIO_PIN_SET);
-    vTaskDelay(pdMS_TO_TICKS(delay_ms));
-}
-
-static void vTask_Procesadora(void *pvParameters) {
-    QueueSetMemberHandle_t xCola;
-    uint16_t leds[4] = {LD3_Pin, LD4_Pin, LD6_Pin, LD5_Pin};
-    int pos = 0;
-    mov sentido = D;
-    uint32_t delay_led = 200;
-
-    while (1) {
-        xCola = xQueueSelectFromSet(Set_Cola, portMAX_DELAY);
-
-        if (xCola == Cola_Modo) {
-            xQueueReceive(Cola_Modo, &sentido, 0);
-        }
-
-        if (xCola == Cola_Velocidad) {
-            xQueueReceive(Cola_Velocidad, &delay_led, 0);
-        }
-
-        KnightRider(leds, pos, delay_led);
-
-        if (sentido == D) {
-            pos++;
-            if (pos > 3) pos = 0;
-        } else {
-            pos--;
-            if (pos < 0) pos = 3;
-        }
-    }
-}
 
 /* USER CODE END 0 */
 
@@ -175,58 +110,24 @@ int main(void)
   MX_GPIO_Init();
   /* USER CODE BEGIN 2 */
 
+		xTimerWatchdog = xTimerCreate("Watchdog", pdMS_TO_TICKS(5000),
+								 pdFALSE, NULL, vCallbackWatchdog);
+
+		xTimerLED3 = xTimerCreate("Led3Off", pdMS_TO_TICKS(1000),
+							  pdFALSE, NULL, vCallbackLed3);
+
+		static const TaskParams_t xLed1Params = {
+		    .delay    = 200,
+		    .port     = GPIOD,
+		    .pin      = LD3_Pin,
+		    .btn_port = NULL,
+		    .btn_pin  = 0
+		};
+
+		xTaskCreate(vTaskLed1Parpadeo, "LED1", 128, (void *)&xLed1Params, 1, NULL);
+
+		vTaskStartScheduler();
   /* USER CODE END 2 */
-
-  /* Init scheduler */
-  //  osKernelInitialize();
-
-  /* USER CODE BEGIN RTOS_MUTEX */
-  /* add mutexes, ... */
-  /* USER CODE END RTOS_MUTEX */
-
-  /* USER CODE BEGIN RTOS_SEMAPHORES */
-  /* add semaphores, ... */
-  /* USER CODE END RTOS_SEMAPHORES */
-
-  /* USER CODE BEGIN RTOS_TIMERS */
-  /* start timers, add new ones, ... */
-  /* USER CODE END RTOS_TIMERS */
-
-  /* USER CODE BEGIN RTOS_QUEUES */
-  /* add queues, ... */
-  /* USER CODE END RTOS_QUEUES */
-
-  /* Create the thread(s) */
-  /* creation of defaultTask */
-//  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
-
-  /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
-  /* USER CODE END RTOS_THREADS */
-
-  /* USER CODE BEGIN RTOS_EVENTS */
-  /* add events, ... */
-  /* USER CODE END RTOS_EVENTS */
-
-  /* Start scheduler */
-//  osKernelStart();
-
-  /* We should never get here as control is now taken by the scheduler */
-
-  /* Infinite loop */
-  /* USER CODE BEGIN WHILE */
-  srand(HAL_GetTick());
-  Cola_Velocidad = xQueueCreate(5, sizeof(uint32_t));
-  Cola_Modo = xQueueCreate(5, sizeof(mov));
-  Set_Cola = xQueueCreateSet(10);
-  xQueueAddToSet(Cola_Velocidad, Set_Cola);
-  xQueueAddToSet(Cola_Modo, Set_Cola);
-
-  xTaskCreate(vTaskEnv_Modo, "Modo", 128, NULL, 1, NULL);
-  xTaskCreate(vTask_Velocidad, "Vel", 128, NULL, 1, NULL);
-  xTaskCreate(vTask_Procesadora, "Proc", 128, NULL, 1, NULL);
-
-  vTaskStartScheduler();
   while (1)
   {
     /* USER CODE END WHILE */
@@ -343,7 +244,7 @@ static void MX_GPIO_Init(void)
 
   /*Configure GPIO pin : GPIO_BUTTON_Pin */
   GPIO_InitStruct.Pin = GPIO_BUTTON_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_EVT_RISING;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIO_BUTTON_GPIO_Port, &GPIO_InitStruct);
 
@@ -416,12 +317,51 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Alternate = GPIO_AF4_I2C1;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
+  /* EXTI interrupt init*/
+  HAL_NVIC_SetPriority(EXTI0_IRQn, 6, 0);
+  HAL_NVIC_EnableIRQ(EXTI0_IRQn);
+
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+{
+    if (GPIO_Pin == GPIO_PIN_0)
+    {
+        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+
+        HAL_GPIO_WritePin(GPIOD, LD4_Pin, GPIO_PIN_SET);
+        xTimerResetFromISR(xTimerWatchdog, &xHigherPriorityTaskWoken);
+
+        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+    }
+}
+
+
+
+void vCallbackWatchdog(TimerHandle_t xTimer) {
+    HAL_GPIO_WritePin(GPIOD, LD4_Pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOD, LD5_Pin, GPIO_PIN_SET);
+    xTimerStart(xTimerLED3, 0);
+}
+
+void vCallbackLed3(TimerHandle_t xTimer) {
+    HAL_GPIO_WritePin(GPIOD, LD5_Pin, GPIO_PIN_RESET);
+}
+
+
+
+void vTaskLed1Parpadeo(void *pvParameters) {
+    TaskParams_t *task = (TaskParams_t *) pvParameters;
+
+    while(1) {
+        HAL_GPIO_TogglePin(task->port, task->pin);
+        vTaskDelay(pdMS_TO_TICKS(task->delay));
+    }
+}
 
 /* USER CODE END 4 */
 
