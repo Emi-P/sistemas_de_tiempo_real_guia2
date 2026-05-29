@@ -23,6 +23,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <queue.h>
+#include <semphr.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -34,6 +35,8 @@ typedef struct {
 } LedParams_t;
 
 QueueHandle_t Cola_Global;
+SemaphoreHandle_t semParDone, semParGo;
+SemaphoreHandle_t semImparDone, semImparGo;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -67,6 +70,7 @@ void StartDefaultTask(void *argument);
 static void vTaskConsPar(void *pvParameters);
 static void vTaskConsImpar(void *pvParameters);
 static void vTaskProd(void *pvParameters);
+static void vTaskCleaner(void *pvParameters);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -86,37 +90,45 @@ static void vTaskProd(void *pvParameters) {
 
 static void vTaskConsPar(void *pvParameters) {
     LedParams_t *led = (LedParams_t *) pvParameters;
-    uint16_t dato_basura;
+    uint16_t dato;
 
     while (1) {
-        if (xQueuePeek(Cola_Global, &dato_basura, portMAX_DELAY) == pdPASS) {
-            if (dato_basura % 2 == 0) {
-                xQueueReceive(Cola_Global, &dato_basura, 0);
-                HAL_GPIO_TogglePin(led->port, led->pin);
-                vTaskDelay(pdMS_TO_TICKS(100));
-                HAL_GPIO_TogglePin(led->port, led->pin);
-            } else {
-                vTaskDelay(pdMS_TO_TICKS(20));
-            }
+        xQueuePeek(Cola_Global, &dato, portMAX_DELAY);
+        if (dato % 2 == 0) {
+            HAL_GPIO_TogglePin(led->port, led->pin);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            HAL_GPIO_TogglePin(led->port, led->pin);
         }
+        xSemaphoreGive(semParDone);
+        xSemaphoreTake(semParGo, portMAX_DELAY);
     }
 }
 
 static void vTaskConsImpar(void *pvParameters) {
     LedParams_t *led = (LedParams_t *) pvParameters;
-    uint16_t dato_basura;
+    uint16_t dato;
 
     while (1) {
-        if (xQueuePeek(Cola_Global, &dato_basura, portMAX_DELAY) == pdPASS) {
-            if (dato_basura % 2 != 0) {
-                xQueueReceive(Cola_Global, &dato_basura, 0);
-                HAL_GPIO_TogglePin(led->port, led->pin);
-                vTaskDelay(pdMS_TO_TICKS(100));
-                HAL_GPIO_TogglePin(led->port, led->pin);
-            } else {
-                vTaskDelay(pdMS_TO_TICKS(10));
-            }
+        xQueuePeek(Cola_Global, &dato, portMAX_DELAY);
+        if (dato % 2 != 0) {
+            HAL_GPIO_TogglePin(led->port, led->pin);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            HAL_GPIO_TogglePin(led->port, led->pin);
         }
+        xSemaphoreGive(semImparDone);
+        xSemaphoreTake(semImparGo, portMAX_DELAY);
+    }
+}
+
+static void vTaskCleaner(void *pvParameters) {
+    uint16_t dato;
+
+    while (1) {
+        xSemaphoreTake(semParDone, portMAX_DELAY);
+        xSemaphoreTake(semImparDone, portMAX_DELAY);
+        xQueueReceive(Cola_Global, &dato, 0);
+        xSemaphoreGive(semParGo);
+        xSemaphoreGive(semImparGo);
     }
 }
 
@@ -156,6 +168,10 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
     Cola_Global = xQueueCreate(1, sizeof(uint16_t));
+    semParDone = xSemaphoreCreateBinary();
+    semParGo   = xSemaphoreCreateBinary();
+    semImparDone = xSemaphoreCreateBinary();
+    semImparGo   = xSemaphoreCreateBinary();
 
     static const LedParams_t ledPar = {"LED1", GPIOD, LD3_Pin};
     static const LedParams_t ledImpar = {"LED2", GPIOD, LD4_Pin};
@@ -163,6 +179,7 @@ int main(void)
     xTaskCreate(vTaskConsPar, "Par", 128, (void *)&ledPar, 1, NULL);
     xTaskCreate(vTaskConsImpar, "Impar", 128, (void *)&ledImpar, 1, NULL);
     xTaskCreate(vTaskProd, "Prod", 128, NULL, 1, NULL);
+    xTaskCreate(vTaskCleaner, "Cleaner", 128, NULL, 1, NULL);
 
     vTaskStartScheduler();
   /* USER CODE END 2 */
