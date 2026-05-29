@@ -19,11 +19,12 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "cmsis_os.h"
-#include "timers.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "timers.h"
+#include "task.h"
+#include "semphr.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -59,6 +60,7 @@ const osThreadAttr_t defaultTask_attributes = {
 /* USER CODE BEGIN PV */
 TimerHandle_t xTimerWatchdog = NULL;
 TimerHandle_t xTimerLED3 = NULL;
+SemaphoreHandle_t xButtonSemaphore = NULL;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -70,6 +72,7 @@ void StartDefaultTask(void *argument);
 void vCallbackWatchdog(TimerHandle_t xTimer);
 void vCallbackLed3(TimerHandle_t xTimer);
 void vTaskLed1Parpadeo(void *pvParameters);
+void vButtonHandlerTask(void *pvParameters);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -124,7 +127,10 @@ int main(void)
 		    .btn_pin  = 0
 		};
 
+		xButtonSemaphore = xSemaphoreCreateBinary();
+
 		xTaskCreate(vTaskLed1Parpadeo, "LED1", 128, (void *)&xLed1Params, 1, NULL);
+		xTaskCreate(vButtonHandlerTask, "BtnHandler", 128, NULL, 2, NULL);
 
 		vTaskStartScheduler();
   /* USER CODE END 2 */
@@ -327,16 +333,29 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+void EXTI0_IRQHandler(void)
+{
+    HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_0);
+}
+
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
     if (GPIO_Pin == GPIO_PIN_0)
     {
         BaseType_t xHigherPriorityTaskWoken = pdFALSE;
 
-        HAL_GPIO_WritePin(GPIOD, LD4_Pin, GPIO_PIN_SET);
-        xTimerResetFromISR(xTimerWatchdog, &xHigherPriorityTaskWoken);
+        xSemaphoreGiveFromISR(xButtonSemaphore, &xHigherPriorityTaskWoken);
 
         portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+    }
+}
+
+void vButtonHandlerTask(void *pvParameters) {
+    while(1) {
+        xSemaphoreTake(xButtonSemaphore, portMAX_DELAY);
+
+        HAL_GPIO_WritePin(GPIOD, LD4_Pin, GPIO_PIN_SET);
+        xTimerReset(xTimerWatchdog, 0);
     }
 }
 
