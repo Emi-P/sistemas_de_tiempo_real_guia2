@@ -416,28 +416,11 @@ static void vEnviarPatronToggling(void) {
 static void vTaskGeneradorPatrones(void *pvParameters) {
     for (;;) {
         vEnviarPatronSecuencial();
-        vTaskDelay(pdMS_TO_TICKS(500));
 
         vEnviarPatronAlternado();
-        vTaskDelay(pdMS_TO_TICKS(500));
 
         vEnviarPatronToggling();
-        vTaskDelay(pdMS_TO_TICKS(500));
 
-        for (int i = 0; i < 3; i++) {
-            vEnviarComando(eLED_1, eENCENDER);
-            vEnviarComando(eLED_2, eENCENDER);
-            vEnviarComando(eLED_3, eENCENDER);
-            vEnviarComando(eLED_4, eENCENDER);
-            vTaskDelay(pdMS_TO_TICKS(250));
-            vEnviarComando(eLED_1, eAPAGAR);
-            vEnviarComando(eLED_2, eAPAGAR);
-            vEnviarComando(eLED_3, eAPAGAR);
-            vEnviarComando(eLED_4, eAPAGAR);
-            vTaskDelay(pdMS_TO_TICKS(250));
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
 
