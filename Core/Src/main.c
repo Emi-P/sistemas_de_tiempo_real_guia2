@@ -354,7 +354,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 
 
 void vCallbackToggle(TimerHandle_t xTimer) {
-	HAL_GPIO_TogglePin(GPIOD, LD3_Pin);
+	HAL_GPIO_TogglePin(GPIOD, LD6_Pin);
 }
 
 /* USER CODE END 4 */
