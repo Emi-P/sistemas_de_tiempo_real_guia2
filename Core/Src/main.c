@@ -158,7 +158,7 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  xLedQueue = xQueueCreate(10, sizeof(LedMessage_t));
+  xLedQueue = xQueueCreate(10, sizeof(LedMessage_t *));
 
   xTaskCreate(
       vTaskGeneradorPatrones,
@@ -375,8 +375,12 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 static void vEnviarComando(LedId_t eId, ComandoLed_t eComando) {
-    LedMessage_t xMsg = { .eId = eId, .eComando = eComando };
-    xQueueSend(xLedQueue, &xMsg, portMAX_DELAY);
+    LedMessage_t *pxMsg = pvPortMalloc(sizeof(LedMessage_t));
+    if (pxMsg != NULL) {
+        pxMsg->eId = eId;
+        pxMsg->eComando = eComando;
+        xQueueSend(xLedQueue, &pxMsg, portMAX_DELAY);
+    }
 }
 
 static void vEnviarPatronSecuencial(void) {
@@ -445,12 +449,13 @@ static void vTaskGestorLeds(void *pvParameters) {
     static const GPIO_TypeDef *apPorts[4] = {LD4_GPIO_Port, LD3_GPIO_Port, LD5_GPIO_Port, LD6_GPIO_Port};
     static const uint16_t ausPins[4] = {LD4_Pin, LD3_Pin, LD5_Pin, LD6_Pin};
 
-    LedMessage_t xMsg;
+    LedMessage_t *pxMsg;
 
     for (;;) {
-        if (xQueueReceive(xLedQueue, &xMsg, portMAX_DELAY) == pdPASS) {
-            GPIO_PinState xState = (xMsg.eComando == eENCENDER) ? GPIO_PIN_SET : GPIO_PIN_RESET;
-            HAL_GPIO_WritePin((GPIO_TypeDef *)apPorts[xMsg.eId], ausPins[xMsg.eId], xState);
+        if (xQueueReceive(xLedQueue, &pxMsg, portMAX_DELAY) == pdPASS) {
+            GPIO_PinState xState = (pxMsg->eComando == eENCENDER) ? GPIO_PIN_SET : GPIO_PIN_RESET;
+            HAL_GPIO_WritePin((GPIO_TypeDef *)apPorts[pxMsg->eId], ausPins[pxMsg->eId], xState);
+            vPortFree(pxMsg);
         }
     }
 }
