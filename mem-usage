@@ -1,0 +1,10 @@
+arm-none-eabi-size  Guia2.elf 
+   text	   data	    bss	    dec	    hex	filename
+  19400	     32	  20408	  39840	   9ba0	Guia2.elf
+Finished building: default.size.stdout
+
+
+arm-none-eabi-size  Guia2.elf 
+   text	   data	    bss	    dec	    hex	filename
+  19400	     32	  20408	  39840	   9ba0	Guia2.elf
+Finished building: default.size.stdout

@@ -46,6 +46,9 @@ typedef struct {
 } LedMessage_t;
 
 QueueHandle_t xLedQueue;
+#define COLA_LEN 10
+static LedMessage_t xMsgPool[COLA_LEN];
+static int xMsgIdx = 0;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -375,12 +378,11 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 static void vEnviarComando(LedId_t eId, ComandoLed_t eComando) {
-    LedMessage_t *pxMsg = pvPortMalloc(sizeof(LedMessage_t));
-    if (pxMsg != NULL) {
-        pxMsg->eId = eId;
-        pxMsg->eComando = eComando;
-        xQueueSend(xLedQueue, &pxMsg, portMAX_DELAY);
-    }
+    LedMessage_t *pxMsg = &xMsgPool[xMsgIdx];
+    xMsgIdx = (xMsgIdx + 1) % COLA_LEN;
+    pxMsg->eId = eId;
+    pxMsg->eComando = eComando;
+    xQueueSend(xLedQueue, &pxMsg, portMAX_DELAY);
 }
 
 static void vEnviarPatronSecuencial(void) {
@@ -455,7 +457,6 @@ static void vTaskGestorLeds(void *pvParameters) {
         if (xQueueReceive(xLedQueue, &pxMsg, portMAX_DELAY) == pdPASS) {
             GPIO_PinState xState = (pxMsg->eComando == eENCENDER) ? GPIO_PIN_SET : GPIO_PIN_RESET;
             HAL_GPIO_WritePin((GPIO_TypeDef *)apPorts[pxMsg->eId], ausPins[pxMsg->eId], xState);
-            vPortFree(pxMsg);
         }
     }
 }
