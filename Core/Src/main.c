@@ -57,8 +57,10 @@ const osThreadAttr_t defaultTask_attributes = {
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* USER CODE BEGIN PV */
-TimerHandle_t xTimerWatchdog = NULL;
-TimerHandle_t xTimerLED3 = NULL;
+TaskHandle_t xTaskAlarmaHandle;
+TimerHandle_t xTimerPrearm = NULL;
+TimerHandle_t xTimerOneshot = NULL;
+volatile uint32_t last_interrupt = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -67,9 +69,9 @@ static void MX_GPIO_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
-void vCallbackWatchdog(TimerHandle_t xTimer);
-void vCallbackLed3(TimerHandle_t xTimer);
-void vTaskLed1Parpadeo(void *pvParameters);
+void vCallbackPrearm(TimerHandle_t xTimer);
+void vCallbackOneshot(TimerHandle_t xTimer);
+void vTaskAlarma(void *pvParameters);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -110,23 +112,22 @@ int main(void)
   MX_GPIO_Init();
   /* USER CODE BEGIN 2 */
 
-		xTimerWatchdog = xTimerCreate("Watchdog", pdMS_TO_TICKS(5000),
-								 pdFALSE, NULL, vCallbackWatchdog);
+	xTaskCreate(
+	    vTaskAlarma,
+	    "Alarma",
+	    128,
+	    NULL,
+	    1,
+		&xTaskAlarmaHandle
+	);
 
-		xTimerLED3 = xTimerCreate("Led3Off", pdMS_TO_TICKS(1000),
-							  pdFALSE, NULL, vCallbackLed3);
+	xTimerPrearm = xTimerCreate("Prearm", pdMS_TO_TICKS(100),
+						 pdTRUE, NULL, vCallbackPrearm);
 
-		static const TaskParams_t xLed1Params = {
-		    .delay    = 200,
-		    .port     = GPIOD,
-		    .pin      = LD3_Pin,
-		    .btn_port = NULL,
-		    .btn_pin  = 0
-		};
+	xTimerOneshot = xTimerCreate("Oneshot", pdMS_TO_TICKS(10000),
+								 pdFALSE, NULL, vCallbackOneshot);
 
-		xTaskCreate(vTaskLed1Parpadeo, "LED1", 128, (void *)&xLed1Params, 1, NULL);
-
-		vTaskStartScheduler();
+	vTaskStartScheduler();
   /* USER CODE END 2 */
   while (1)
   {
@@ -329,38 +330,73 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-    if (GPIO_Pin == GPIO_PIN_0)
-    {
-        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
 
-        HAL_GPIO_WritePin(GPIOD, LD4_Pin, GPIO_PIN_SET);
-        xTimerResetFromISR(xTimerWatchdog, &xHigherPriorityTaskWoken);
+    if(GPIO_Pin == GPIO_PIN_0)
+    {
+        vTaskNotifyGiveFromISR(
+            xTaskAlarmaHandle,
+            &xHigherPriorityTaskWoken
+        );
 
         portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
 }
 
+void vTaskAlarma(void *pvParameters)
+{
+    uint8_t activa = 0;
 
+    while(1)
+    {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-void vCallbackWatchdog(TimerHandle_t xTimer) {
-    HAL_GPIO_WritePin(GPIOD, LD4_Pin, GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(GPIOD, LD5_Pin, GPIO_PIN_SET);
-    xTimerStart(xTimerLED3, 0);
-}
+        if(activa)
+        {
+            xTimerStop(xTimerPrearm, 0);
+            xTimerStop(xTimerOneshot, 0);
 
-void vCallbackLed3(TimerHandle_t xTimer) {
-    HAL_GPIO_WritePin(GPIOD, LD5_Pin, GPIO_PIN_RESET);
-}
+            HAL_GPIO_WritePin(
+                GPIOD,
+                LD3_Pin | LD4_Pin,
+                GPIO_PIN_RESET
+            );
 
+            activa = 0;
+        }
+        else
+        {
+            xTimerStart(xTimerPrearm, 0);
+            xTimerStart(xTimerOneshot, 0);
 
-
-void vTaskLed1Parpadeo(void *pvParameters) {
-    TaskParams_t *task = (TaskParams_t *) pvParameters;
-
-    while(1) {
-        HAL_GPIO_TogglePin(task->port, task->pin);
-        vTaskDelay(pdMS_TO_TICKS(task->delay));
+            activa = 1;
+        }
     }
+}
+
+void vCallbackPrearm(TimerHandle_t xTimer)
+{
+	HAL_GPIO_TogglePin(GPIOD,
+					   LD3_Pin);
+}
+
+void vCallbackOneshot(TimerHandle_t xTimer)
+{
+    xTimerStop(
+        xTimerPrearm,
+        0
+    );
+
+    HAL_GPIO_WritePin(
+        GPIOD,
+        LD3_Pin,
+        GPIO_PIN_RESET
+    );
+
+    HAL_GPIO_TogglePin(
+        GPIOD,
+        LD4_Pin
+    );
 }
 
 /* USER CODE END 4 */
