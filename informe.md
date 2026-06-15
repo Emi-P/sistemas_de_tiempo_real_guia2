@@ -529,14 +529,12 @@ xTimerStart(xTimerMetronomo, 0);
 
 | Aspecto | Con Software Timer | Con tarea + vTaskDelay |
 |---------|-------------------|----------------------|
-| **Stack** | Mínimo: los callbacks usan el stack de la Daemon Timer Task (~configTIMER_TASK_STACK_DEPTH, típicamente configurado para múltiples timers). No se crea stack adicional por timer. | Cada tarea requiere su propio stack (típicamente 128-256 words). |
-| **RAM total** | Menor: el timer solo agrega una estructura `Timer_t` (unos ~40 bytes) en el heap. | Mayor: requiere stack de tarea + TCB (~100 bytes + stack). |
-| **Overhead de scheduling** | Mínimo: los callbacks se ejecutan en una sola tarea compartida. | Cada tarea debe ser schedulada individualmente. |
+| **Stack** | Mínimo: los callbacks usan el stack de la Daemon Timer Task (~configTIMER_TASK_STACK_DEPTH, típicamente configurado para múltiples timers). No se crea stack adicional por timer. | Una tarea requiere su propio stack. |
 | **Latencia** | Los callbacks se ejecutan cuando la Daemon Timer Task tiene CPU, no hay garantía de tiempo real estricta. | La tarea se ejecuta según su prioridad, puede responder más rápido. |
 
 **¿Dónde reside la lógica de conmutación del LED en este desafío?**
 
-La lógica de conmutación del LED reside en el **callback del timer** (`vCallbackMetronomo`), no en una tarea. El timer Auto-Reload es quien orquesta el toggle periódico del LED4. La tarea que normalmente haría esto en un bucle es reemplazada completamente por el timer de software, ahorrando los recursos de una tarea dedicada.
+La lógica de conmutación del LED reside en el **callback del timer** (`vCallbackMetronomo`), no en una tarea. El timer Auto-Reload es quien orquesta el toggle periódico del LED4.
 
 ---
 
@@ -553,6 +551,7 @@ TimerHandle_t xTimerOneshot = NULL;
 /* Callback del timer de pre-armado (Auto-Reload, parpadeo rápido LED1) */
 void vCallbackPrearm(TimerHandle_t xTimer)
 {
+    // Solo conmuta el LED1 con auto-reload.
     HAL_GPIO_TogglePin(GPIOD, LD3_Pin);  // LED1
 }
 
@@ -630,17 +629,22 @@ vTaskStartScheduler();
 **¿Cómo se comunican los timers entre sí o con el resto del sistema?**
 
 Los timers se comunican mediante:
+
 1. **Llamadas a API de FreeRTOS desde los callbacks:** El callback `vCallbackOneshot` llama a `xTimerStop(xTimerPrearm, 0)` para detener el timer de pre-armado cuando expira el one-shot de 10s.
+
 2. **Manipulación directa de GPIO:** Los callbacks escriben directamente sobre los puertos GPIO para controlar los LEDs.
+
 3. **Task Notifications:** El pulsador (ISR) notifica a la tarea `vTaskAlarma` mediante `vTaskNotifyGiveFromISR`, y desde la tarea se controlan los timers.
+
 4. **Variable de estado compartida:** La variable `activa` en `vTaskAlarma` mantiene el estado del sistema (armando/desarmando).
 
 **¿Es seguro modificar el período o detener un timer desde el callback de otro timer?**
 
 **Sí, es seguro**, siempre que:
+
 1. Ambas operaciones se invoquen con el parámetro `xBlockTime = 0` (no bloqueante), como se hace en el código (`xTimerStop(xTimerPrearm, 0)`).
-2. Las funciones como `xTimerStop()`, `xTimerStart()`, `xTimerChangePeriod()` con `xBlockTime = 0` son seguras para usar dentro de callbacks de timers, ya que no causan bloqueo y se procesan a través de la cola de comandos de la Daemon Timer Task.
-3. No se debe llamar a funciones que bloqueen (como `vTaskDelay()`, `xQueueReceive()` con timeout no nulo).
+
+3. No se llamen a funciones que bloqueen (como `vTaskDelay()`, `xQueueReceive()` con timeout no nulo).
 
 La Daemon Timer Task serializa todos los comandos de timers, por lo que detener/modificar un timer desde el callback de otro es seguro y está dentro de las prácticas recomendadas por FreeRTOS.
 
