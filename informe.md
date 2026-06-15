@@ -405,7 +405,6 @@ El uso de `xQueuePeek` (en lugar de `xQueueReceive`) en las consumidoras es clav
 
 ```c
 TimerHandle_t xTimerWatchdog;
-volatile uint32_t last_interrupt_time = 0;
 
 // Callback del timer de watchdog
 void vCallbackWatchdog(TimerHandle_t xTimer)
