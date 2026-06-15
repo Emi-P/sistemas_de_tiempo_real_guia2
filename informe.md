@@ -159,15 +159,10 @@ xTaskCreate(vTaskGestorPerifericos, "GestorLED", 128, (void*)xColaLed, 1, NULL);
 ### Análisis
 
 **Comparar el uso de memoria de enviar una estructura por copia frente a enviar un puntero a la estructura.**
-
-| Aspecto | Por copia | Por puntero |
-|---------|-----------|-------------|
-| **Memoria en la cola** | Cada elemento ocupa `sizeof(LedCommand_t)` = 2 bytes. La cola internamente copia el dato. | Cada elemento ocupa `sizeof(puntero)` = 4 u 8 bytes. Se copia solo la dirección. |
-| **Seguridad** | Alta: el dato es owned por la cola. La tarea receptora tiene su propia copia. | Baja: requiere que el bloque apuntado persista y no sea modificado por otras tareas. Puede haber condiciones de carrera. |
-| **Overhead de copia** | Se copian 2 bytes en cada send/receive | Se copian 4-8 bytes en cada send/receive |
-| **Flexibilidad** | El tamaño del dato es fijo en la creación de la cola | Se pueden enviar datos de distintos tamaños usando un mismo tipo puntero |
-
-**Conclusión:** Para estructuras pequeñas como `LedCommand_t` (2 bytes), la copia es preferible: es más segura, evita problemas de concurrencia, y el overhead de copia es mínimo. Enviar por puntero tendría sentido si la estructura fuera muy grande (ej. +100 bytes) y se quisiera evitar la doble copia, pero requiere gestionar cuidadosamente la vida útil del dato.
+No es posible comparar el uso de memoria de forma sencilla en esta versión de FreeRTOS, debido a que el uso de memoria dinamico no es el usual del software hecho en C. Mas
+concretamente las librerias de asignación dinamica de memoria fueron reimplementadas
+para utilizar una sección de memoria dedicada como heap. Esta sección
+ esta reservada del mismo tamaño en ambas implementaciones (por default) por lo que no vamos a observar ninguna diferencia en el uso del espacio de memoria.
 
 ---
 
@@ -263,12 +258,11 @@ xTaskCreate(vTaskProcesadora, "Procesadora", 256, NULL, 2, NULL);
 
 - **Eficiencia energética y de CPU:** Con Queue Set, la tarea procesadora permanece **bloqueada** (no consume CPU) hasta que haya datos en alguna de las colas. Con polling, la tarea debe ejecutarse periódicamente, consultando cada cola con timeout 0, lo que desperdicia ciclos de CPU revisando colas vacías.
 - **Latencia:** Con Queue Set, la respuesta es inmediata al llegar un dato (el scheduler desbloquea la tarea). Con polling, la latencia depende del período de muestreo.
-- **Determinismo:** El Queue Set permite un comportamiento más predecible, importante en sistemas de tiempo real.
 
 **¿Cómo influye el tamaño de las colas individuales en el comportamiento del Set?**
 
 - Colas individuales **grandes** permiten acumular más mensajes antes de que la procesadora los atienda, suavizando ráfagas de eventos pero aumentando la latencia de procesamiento.
-- Colas **pequeñas** fuerzan a que la productora se bloquee si la procesadora no alcanza a consumir, creando un acoplamiento más fuerte (backpressure).
+- Colas **pequeñas** fuerzan a que la productora se bloquee si la procesadora no alcanza a consumir.
 - El Queue Set notifica a la tarea en cuando **alguna** cola tiene datos. Si una cola se llena, la productora correspondiente se bloqueará, pero las otras colas y sus productoras siguen funcionando normalmente.
 
 ---
@@ -279,6 +273,9 @@ xTaskCreate(vTaskProcesadora, "Procesadora", 256, NULL, 2, NULL);
 
 ```c
 QueueHandle_t xColaGlobal;
+SemaphoreHandle_t semA;
+SemaphoreHandle_t semB;
+SemaphoreHandle_t semClean;
 
 // Tarea Productora
 void vTaskProductora(void *pvParameters)
@@ -306,6 +303,7 @@ void vTaskConsumidoraA(void *pvParameters)
 
     while (1)
     {
+        xSemaphoreTake(semClean);
         if (xQueuePeek(xColaGlobal, &valor, portMAX_DELAY) == pdTRUE)
         {
             if (valor % 2 == 0)
@@ -316,6 +314,7 @@ void vTaskConsumidoraA(void *pvParameters)
             }
             vTaskDelay(pdMS_TO_TICKS(10));
         }
+        xSemaphoreGive(semA);
     }
 }
 
@@ -326,6 +325,7 @@ void vTaskConsumidoraB(void *pvParameters)
 
     while (1)
     {
+        xSemaphoreTake(semClean);
         if (xQueuePeek(xColaGlobal, &valor, portMAX_DELAY) == pdTRUE)
         {
             if (valor % 2 != 0)
@@ -336,6 +336,7 @@ void vTaskConsumidoraB(void *pvParameters)
             }
             vTaskDelay(pdMS_TO_TICKS(10));
         }
+        xSemaphoreGive(semB);
     }
 }
 
@@ -343,18 +344,16 @@ void vTaskConsumidoraB(void *pvParameters)
 void vTaskLimpieza(void *pvParameters)
 {
     uint16_t valor;
-    uint16_t ultimo_valor = 0;
 
     while (1)
     {
+        xSemaphoreTake(semA);
+        xSemaphoreTake(semB);
         if (xQueueReceive(xColaGlobal, &valor, portMAX_DELAY) == pdTRUE)
         {
-            if (valor != ultimo_valor)
-            {
-                // Se recibió un nuevo dato, vaciar confirmando recepción
-                HAL_GPIO_TogglePin(GPIOD, LD5_Pin);
-                ultimo_valor = valor;
-            }
+            HAL_GPIO_TogglePin(GPIOD, LD5_Pin);
+            xSemaphoreGive(semClean);
+            xSemaphoreGive(semClean);
         }
     }
 }
@@ -362,6 +361,9 @@ void vTaskLimpieza(void *pvParameters)
 // Creación (capacidad 1)
 xColaGlobal = xQueueCreate(1, sizeof(uint16_t));
 
+semA = xSemaphoreCreateBinary();
+semB = xSemaphoreCreateBinary();
+semClean = xSemaphoreCreateCounting(2, 2);
 xTaskCreate(vTaskProductora, "Productora", 128, NULL, 2, NULL);
 xTaskCreate(vTaskConsumidoraA, "ConsumA", 128, NULL, 1, NULL);
 xTaskCreate(vTaskConsumidoraB, "ConsumB", 128, NULL, 1, NULL);
@@ -376,13 +378,24 @@ Si una tarea usa `xQueueReceive()`, el dato es **eliminado** de la cola inmediat
 
 **¿Cómo se aseguran de que ambas tareas leyeron el mismo dato antes de que este sea eliminado?**
 
-Hay varias estrategias:
-1. **Sincronización con semáforo:** Cada tarea consumidora libera un semáforo después de hacer Peek. La tarea de limpieza espera ambos semáforos antes de hacer Receive.
-2. **Variable compartida + notificación:** Las tareas notifican a la de limpieza cuando terminaron de procesar.
-3. **Tarea de limpieza con retardo:** Simplemente esperar un tiempo suficiente (no determinista, no recomendado).
-4. **Contador atómico:** Ambas tareas incrementan un contador al leer; la de limpieza solo hace Receive cuando el contador llega a 2.
+Se implementó un mecanismo de sincronización con **tres semáforos**:
 
-En este diseño, se usa un enfoque simplificado: la tarea de limpieza se bloquea en Receive y procesa el dato cuando ambas consumidoras ya hicieron Peek. Como la cola tiene capacidad 1, `xQueueOverwrite` sobrescribe el dato anterior, y la de limpieza solo recibe cuando hay un valor nuevo. La sincronización exacta requiere mecanismos adicionales (semáforos o task notifications).
+| Semáforo | Tipo | Inicial | Rol |
+|----------|------|---------|-----|
+| `semClean` | Counting (2) | 2 permisos | Permite a las consumidoras leer. Limpieza lo da ×2 tras limpiar |
+| `semA` | Binario | 0 | Consumidora A lo da después de leer. Limpieza lo toma antes de limpiar |
+| `semB` | Binario | 0 | Consumidora B lo da después de leer. Limpieza lo toma antes de limpiar |
+
+**Secuencia:**
+
+1. Las consumidoras toman `semClean` (cada una consume 1 permiso). Al arrancar hay 2 permisos, ambas pueden leer.
+2. Cada consumidora hace `xQueuePeek()` — lee el dato sin eliminarlo de la cola.
+3. Cada consumidora libera su semáforo (`semA` o `semB`) avisando que ya leyó.
+4. Limpieza espera ambos semáforos (`take(semA)` + `take(semB)`), asegurando que ambas leyeron antes de continuar.
+5. Limpieza hace `xQueueReceive()` — elimina el dato de la cola ("lo limpia").
+6. Limpieza da `semClean` dos veces, habilitando a ambas consumidoras para leer el próximo dato.
+
+El uso de `xQueuePeek` (en lugar de `xQueueReceive`) en las consumidoras es clave: el dato permanece en la cola hasta que Limpieza lo recibe explícitamente, permitiendo que ambas lo lean.
 
 ---
 
@@ -442,14 +455,13 @@ xTimerWatchdog = xTimerCreate(
 );
 
 xTaskCreate(vTaskParpadeo, "Parpadeo", 128, NULL, 1, NULL);
-xTimerStart(xTimerWatchdog, 0); // Opcional: iniciar timer
 ```
 
 ### Análisis
 
 **¿Qué sucede con el LED2 si el usuario presiona el botón repetidamente cada 2 segundos?**
 
-El LED2 permanece **encendido de forma continua**. Cada pulsación a los 2 segundos invoca `xTimerReset()`, que reinicia la cuenta del timer one-shot a 5 segundos. Como las pulsaciones ocurren antes de que expiren los 5 segundos, el timer nunca llega a disparar su callback, por lo que el LED2 nunca se apaga y el LED3 (timeout) nunca se enciende.
+El LED2 permanece **encendido de forma continua**. Cada pulsación a los 2 segundos invoca `xTimerReset()`, que reinicia la cuenta del timer one-shot a 5 segundos. Como las pulsaciones ocurren antes de que expiren los 5 segundos, el timer nunca llega a disparar su callback, por lo que el LED2 nunca se apaga.
 
 **¿LED1 se vio afectado por la lógica de LED2?**
 
